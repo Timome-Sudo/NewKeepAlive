@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">NewKeepAlive</string>
+    <string name="select_app">选择应用</string>
+    <string name="loading_apps">正在载入应用列表…</string>
+    <string name="waiting">等待</string>
+    <string name="system_app">系统应用</string>
+    <string name="user_app">用户应用</string>
+    <string name="selected_apps">已选择应用</string>
+    <string name="package_name">包名：%s</string>
+    <string name="app_property">属性：%s</string>
+    <string name="interval_hint">保活间隔（秒，最少7秒）</string>
+    <string name="auto_start">开机自启动</string>
+    <string name="start_service">启动保活服务</string>
+    <string name="stop_service">停止保活服务</string>
+    <string name="service_running">服务运行中</string>
+    <string name="service_stopped">服务已停止</string>
+    <string name="please_select_app">请先选择应用</string>
+    <string name="please_enter_interval">请输入保活间隔</string>
+    <string name="invalid_interval">请输入有效的间隔时间</string>
+</resources>
