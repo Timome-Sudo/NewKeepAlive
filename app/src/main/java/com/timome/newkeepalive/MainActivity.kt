@@ -22,6 +22,9 @@ class MainActivity : AppCompatActivity() {
     private var progressHandler: Handler? = null
     private var progressRunnable: Runnable? = null
     private var currentTime: Long = 0
+    private var isWaitingForPermission = false // 是否正在等待权限授权
+    private var pendingInterval: Long = 0 // 待启动的间隔时间
+    private var pendingPackageName: String = "" // 待启动的应用包名
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,13 +111,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // 保存启动参数，以便在权限授权成功后使用
+        pendingInterval = interval
+        pendingPackageName = selectedApps[0].packageName
+
+        // 检查权限
+        if (!checkAndRequestPermissions()) {
+            isWaitingForPermission = true
+            return
+        }
+
+        isWaitingForPermission = false
+        startKeepAliveServiceInternal(interval)
+    }
+
+    private fun startKeepAliveServiceInternal(interval: Long) {
         currentInterval = interval * 1000 // 转换为毫秒
-        val packageName = selectedApps[0].packageName
+        val packageName = pendingPackageName
 
         // 保存开机自启动设置
         saveAutoStartSettings(interval, packageName)
 
-        // 启动服务
+        // 启动保活服务和悬浮窗服务
         val serviceIntent = Intent(this, KeepAliveService::class.java).apply {
             action = KeepAliveService.ACTION_START
             putExtra(KeepAliveService.EXTRA_INTERVAL, currentInterval)
@@ -122,16 +140,28 @@ class MainActivity : AppCompatActivity() {
         }
         startForegroundService(serviceIntent)
 
+        val floatIntent = Intent(this, KeepAliveFloatService::class.java).apply {
+            action = KeepAliveFloatService.ACTION_START
+        }
+        startService(floatIntent)
+
         isServiceRunning = true
         updateServiceButtonState()
         startProgressBar()
     }
 
     private fun stopKeepAliveService() {
+        // 停止保活服务
         val serviceIntent = Intent(this, KeepAliveService::class.java).apply {
             action = KeepAliveService.ACTION_STOP
         }
         startService(serviceIntent)
+
+        // 停止悬浮窗服务
+        val floatIntent = Intent(this, KeepAliveFloatService::class.java).apply {
+            action = KeepAliveFloatService.ACTION_STOP
+        }
+        startService(floatIntent)
 
         isServiceRunning = false
         updateServiceButtonState()
@@ -178,7 +208,6 @@ class MainActivity : AppCompatActivity() {
     private fun loadAutoStartSettings() {
         val prefs = getSharedPreferences("KeepAlivePrefs", MODE_PRIVATE)
         binding.switchAutoStart.isChecked = prefs.getBoolean("auto_start_enabled", false)
-        isServiceRunning = prefs.getBoolean("service_running", false)
         
         // 恢复间隔时间
         val savedInterval = prefs.getLong("interval", 0)
@@ -199,18 +228,38 @@ class MainActivity : AppCompatActivity() {
                 selectedApps.add(AppInfo(appName, savedPackageName, isSystemApp))
                 adapter.notifyDataSetChanged()
                 
-                // 如果服务正在运行，恢复进度条
-                if (isServiceRunning) {
+                // 检查保活服务是否真的在运行
+                val isActuallyRunning = isServiceRunning()
+                isServiceRunning = isActuallyRunning
+                
+                if (isActuallyRunning) {
                     currentInterval = savedInterval
                     updateServiceButtonState()
                     startProgressBar()
                 }
+                
+                updateUI()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
         
-        updateUI()
+        updateButtonState()
+    }
+    
+    private fun isServiceRunning(): Boolean {
+        return try {
+            val manager = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+            val services = manager.getRunningServices(Integer.MAX_VALUE)
+            for (service in services) {
+                if (KeepAliveService::class.java.name == service.service.className) {
+                    return true
+                }
+            }
+            false
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun clearAutoStartSettings() {
@@ -252,14 +301,51 @@ class MainActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CODE_SELECT_APP && resultCode == RESULT_OK) {
-            val selectedApp = data?.getSerializableExtra(EXTRA_SELECTED_APP) as? AppInfo
-            selectedApp?.let { app ->
-                // 清空之前的应用，添加新选择的应用（替换逻辑）
-                selectedApps.clear()
-                selectedApps.add(app)
-                adapter.notifyDataSetChanged()
-                updateUI()
+        
+        when (requestCode) {
+            REQUEST_CODE_SELECT_APP -> {
+                if (resultCode == RESULT_OK) {
+                    val selectedApp = data?.getSerializableExtra(EXTRA_SELECTED_APP) as? AppInfo
+                    selectedApp?.let { app ->
+                        // 清空之前的应用，添加新选择的应用（替换逻辑）
+                        selectedApps.clear()
+                        selectedApps.add(app)
+                        adapter.notifyDataSetChanged()
+                        updateUI()
+                    }
+                }
+            }
+            REQUEST_CODE_OVERLAY_PERMISSION -> {
+                // 检查悬浮窗权限是否授权成功
+                if (canDrawOverlays()) {
+                    // 权限授权成功，检查是否还有其他缺失的权限
+                    if (checkAndRequestPermissions()) {
+                        // 所有权限都已授权，启动保活服务
+                        if (isWaitingForPermission) {
+                            isWaitingForPermission = false
+                            startKeepAliveServiceInternal(pendingInterval)
+                        }
+                    }
+                } else {
+                    // 权限授权失败，跳转到应用信息页面
+                    openAppInfoPage()
+                }
+            }
+            REQUEST_CODE_BATTERY_OPTIMIZATION -> {
+                // 检查电池优化白名单权限是否授权成功
+                if (isIgnoringBatteryOptimizations()) {
+                    // 权限授权成功，检查是否还有其他缺失的权限
+                    if (checkAndRequestPermissions()) {
+                        // 所有权限都已授权，启动保活服务
+                        if (isWaitingForPermission) {
+                            isWaitingForPermission = false
+                            startKeepAliveServiceInternal(pendingInterval)
+                        }
+                    }
+                } else {
+                    // 权限授权失败，跳转到应用信息页面
+                    openAppInfoPage()
+                }
             }
         }
     }
@@ -280,6 +366,119 @@ class MainActivity : AppCompatActivity() {
         updateButtonState()
     }
 
+    private fun checkAndRequestPermissions(): Boolean {
+        val missingPermissions = mutableListOf<PermissionItem>()
+
+        // 检查悬浮窗权限
+        if (!canDrawOverlays()) {
+            missingPermissions.add(PermissionItem(getString(R.string.permission_float_window), false))
+        }
+
+        // 检查电池优化白名单
+        if (!isIgnoringBatteryOptimizations()) {
+            missingPermissions.add(PermissionItem(getString(R.string.permission_battery_optimization), false))
+        }
+
+        if (missingPermissions.isNotEmpty()) {
+            showPermissionDialog(missingPermissions)
+            return false
+        }
+
+        return true
+    }
+
+    private fun canDrawOverlays(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            android.provider.Settings.canDrawOverlays(this)
+        } else {
+            true
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            powerManager.isIgnoringBatteryOptimizations(packageName)
+        } else {
+            true
+        }
+    }
+
+    private fun showPermissionDialog(missingPermissions: List<PermissionItem>) {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_permission_check, null)
+        val rvPermissions = dialogView.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvPermissions)
+        val btnCancel = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnCancel)
+        val btnOpen = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnOpen)
+
+        // 设置权限列表
+        val permissionAdapter = PermissionAdapter(missingPermissions) { permission ->
+            // 点击权限项时尝试请求该权限
+            requestPermissionByName(permission)
+        }
+        rvPermissions.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
+        rvPermissions.adapter = permissionAdapter
+
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setView(dialogView)
+            .create()
+
+        btnCancel.setOnClickListener {
+            dialog.dismiss()
+        }
+
+        btnOpen.setOnClickListener {
+            dialog.dismiss()
+            // 按顺序请求所有缺失的权限
+            requestMissingPermissions(missingPermissions)
+        }
+
+        dialog.show()
+    }
+
+    private fun requestMissingPermissions(permissions: List<PermissionItem>) {
+        // 依次请求权限
+        if (permissions.isNotEmpty()) {
+            val firstPermission = permissions[0].name
+            requestPermissionByName(firstPermission)
+        }
+    }
+
+    private fun requestPermissionByName(permissionName: String) {
+        when (permissionName) {
+            getString(R.string.permission_float_window) -> {
+                // 请求悬浮窗权限
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                    startActivityForResult(intent, REQUEST_CODE_OVERLAY_PERMISSION)
+                } else {
+                    openAppInfoPage()
+                }
+            }
+            getString(R.string.permission_battery_optimization) -> {
+                // 请求电池优化白名单权限
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                    startActivityForResult(intent, REQUEST_CODE_BATTERY_OPTIMIZATION)
+                } else {
+                    openAppInfoPage()
+                }
+            }
+        }
+    }
+
+    private fun openAppInfoPage() {
+        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.parse("package:$packageName")
+        }
+        startActivity(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         stopProgressBar()
@@ -290,6 +489,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_CODE_SELECT_APP = 1001
+        private const val REQUEST_CODE_OVERLAY_PERMISSION = 1002
+        private const val REQUEST_CODE_BATTERY_OPTIMIZATION = 1003
         const val EXTRA_SELECTED_APP = "selected_app"
     }
 }

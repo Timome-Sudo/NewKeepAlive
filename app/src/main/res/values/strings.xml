@@ -17,4 +17,15 @@
     <string name="please_select_app">请先选择应用</string>
     <string name="please_enter_interval">请输入保活间隔</string>
     <string name="invalid_interval">请输入有效的间隔时间</string>
+    <string name="search_apps">搜索应用</string>
+    <string name="search_type">搜索类型</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_system">系统应用</string>
+    <string name="filter_user">用户应用</string>
+    <string name="permission_check_title">权限检查</string>
+    <string name="permission_check_message">需要开启以下权限才能正常使用保活功能：</string>
+    <string name="permission_float_window">悬浮窗权限</string>
+    <string name="permission_battery_optimization">电池优化白名单</string>
+    <string name="go_to_open">去开启</string>
+    <string name="cancel">取消</string>
 </resources>

@@ -55,6 +55,9 @@ class KeepAliveService : Service() {
             override fun run() {
                 if (!isRunning) return
 
+                // 检查并重启悬浮窗服务
+                checkAndRestartFloatService()
+
                 launchApp(packageName)
 
                 handler?.postDelayed(this, interval)
@@ -65,6 +68,21 @@ class KeepAliveService : Service() {
 
         // 启动前台服务
         startForeground(NOTIFICATION_ID, createNotification())
+    }
+
+    private fun checkAndRestartFloatService() {
+        // 检查悬浮窗服务是否运行
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val services = activityManager.getRunningServices(Integer.MAX_VALUE)
+        val isFloatServiceRunning = services.any { it.service.className == KeepAliveFloatService::class.java.name }
+
+        if (!isFloatServiceRunning) {
+            // 重启悬浮窗服务
+            val floatIntent = Intent(this, KeepAliveFloatService::class.java).apply {
+                action = KeepAliveFloatService.ACTION_START
+            }
+            startService(floatIntent)
+        }
     }
 
     private fun stopKeepAlive() {

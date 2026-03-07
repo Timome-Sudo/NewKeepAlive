@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.GET_TASKS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <queries>
         <intent>
@@ -50,6 +51,11 @@
             
         <service
             android:name=".KeepAliveService"
+            android:enabled="true"
+            android:exported="false" />
+            
+        <service
+            android:name=".KeepAliveFloatService"
             android:enabled="true"
             android:exported="false" />
             
